@@ -21,6 +21,14 @@ built server, the metapackage comes last):
 `xorgproto` (`x11proto-dev`) is `pinned` because the protocol headers also affect Debian's own
 packages. Only bump it when a new server version requires it.
 
+## Branch of the stable channel: `stable-branch`
+
+The single line in this file says which XLibre branch the stable channel follows (now `25.1`). New
+releases within it (25.1.13 etc.) are picked up automatically. It does **not** move to a new branch by
+itself: when XLibre recommends another one, change the line (e.g. `25.2`) and push.
+
+The `debian/` directories are shared, so every change has to work with both server versions.
+
 ## Origin
 
 The packaging was taken over from the [xlibre-debian](https://github.com/xlibre-debian) repositories

@@ -15,6 +15,11 @@ PKG_ID=${PACKAGING_ID:-$(git rev-parse --short HEAD 2>/dev/null || echo helyi)}
 export DEBFULLNAME=${MAINTAINER_NAME:-XLibre auto-builder}
 export DEBEMAIL=${MAINTAINER_EMAIL:-noreply@example.invalid}
 STAMP=${BUILD_STAMP:-$(date -u +%Y%m%d%H%M)}
+# A stabil csatorna csomagjai "+25.1.auto..." végződést kapnak: ugyanaz a driver két külön szerverhez
+# készül, a verziójuk nem lehet azonos. A fő csatorna "+auto..." verziója mindig nagyobb ennél.
+CHANNEL=${CHANNEL:-main}
+AUTO="+auto${STAMP}"
+[[ "$CHANNEL" == "stable" ]] && AUTO="+$(tr -d '[:space:]' < packaging/stable-branch).auto${STAMP}"
 # Opcionális: a szerver kiadási tag-jének PGP-aláírását ellenőrzi ezzel a kulccsal (40 hexa karakter).
 SERVER_TAG_KEY_FPR=${SERVER_TAG_KEY_FPR:-}
 # Honnan töltse le a kulcsot; üresen a keyserver.ubuntu.com-ról, ujjlenyomat alapján.
@@ -57,7 +62,7 @@ echo ">> $NAME ($SRCNAME), formátum: $FORMAT"
 
 if [[ "$MODE" == "native" ]]; then
   # Natív csomag: a mappa maga a teljes forrás, nincs külön upstream.
-  NEWVER="${TOP}+auto${STAMP}"
+  NEWVER="${TOP}${AUTO}"
   SRC="$WORK/${SRCNAME}-src"
   mkdir -p "$SRC"
   (cd "$PKG_DIR" && tar --exclude=./README.md -cf - .) | tar -x -C "$SRC"
@@ -65,9 +70,9 @@ else
   TOP_UP=${TOP_NOEPOCH%-*}
   TOP_REV=${TOP_NOEPOCH##*-}
   if [[ "$TOP_UP" == "$UP" ]]; then
-    NEWVER="${EPOCH}${UP}-${TOP_REV}+auto${STAMP}"
-  elif dpkg --compare-versions "$UP" gt "$TOP_UP"; then
-    NEWVER="${EPOCH}${UP}-0+auto${STAMP}"
+    NEWVER="${EPOCH}${UP}-${TOP_REV}${AUTO}"
+  elif [[ "$CHANNEL" == "stable" && "$NAME" == "xlibre-server" ]] || dpkg --compare-versions "$UP" gt "$TOP_UP"; then
+    NEWVER="${EPOCH}${UP}-0${AUTO}"
   else
     echo "A csomagolás ($TOP_UP) újabb, mint a kért upstream verzió ($UP) – leállok." >&2
     exit 1
@@ -119,7 +124,7 @@ if ! grep -q '^override_dh_missing' "$SRC/debian/rules" && grep -q 'debhelper-co
 fi
 
 echo ">> Új verzió: $NEWVER"
-(cd "$SRC" && dch --newversion "$NEWVER" --distribution unstable --urgency medium \
+(cd "$SRC" && dch --force-bad-version --newversion "$NEWVER" --distribution unstable --urgency medium \
   "Automatikus build (upstream: $UP, csomagolás: ${PKG_ID:0:7}).")
 
 (cd "$WORK" && dpkg-source --build "$(basename "$SRC")")

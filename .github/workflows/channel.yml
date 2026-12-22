@@ -1,0 +1,183 @@
+name: Egy csatorna buildje
+
+# Az update.yml hívja meg csatornánként (main: legújabb szerver, stable: a packaging/stable-branch ága).
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      force:
+        type: boolean
+        default: false
+      upstream_version:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      upstream_version: ${{ steps.up.outputs.upstream_version }}
+      release_tag: ${{ steps.up.outputs.release_tag }}
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Upstream verziók lekérdezése (minden csomag)
+        id: up
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          UPSTREAM_VERSION: ${{ inputs.upstream_version }}
+        run: |
+          bash scripts/check-upstream.sh
+          { echo '```'; column -t build-set.tsv; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: build-set-${{ inputs.channel }}
+          path: build-set.tsv
+
+      - name: Kell-e új build?
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.up.outputs.release_tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [[ "$FORCE" == "true" ]] || ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "### Új build: $TAG" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "### $TAG már elkészült, csak a tároló frissül" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  source:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    container: debian:stable
+    steps:
+      - name: Eszközök
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates curl gnupg xz-utils gzip dpkg-dev devscripts >/dev/null
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: build-set-${{ inputs.channel }}
+      - name: Forráscsomagok készítése
+        env:
+          MAINTAINER_NAME: ${{ vars.MAINTAINER_NAME }}
+          MAINTAINER_EMAIL: ${{ vars.MAINTAINER_EMAIL }}
+          CHANNEL: ${{ inputs.channel }}
+          PACKAGING_ID: ${{ github.sha }}
+          SERVER_TAG_KEY_FPR: ${{ vars.SERVER_TAG_KEY_FPR }}
+          SERVER_TAG_KEY_URL: ${{ vars.SERVER_TAG_KEY_URL }}
+        run: |
+          set -euo pipefail
+          BUILD_STAMP=$(date -u +%Y%m%d%H%M)
+          export BUILD_STAMP
+          while IFS=$'\t' read -r name ver; do
+            echo "::group::$name $ver"
+            bash scripts/prepare-source.sh "$name" "$ver" out/source
+            echo "::endgroup::"
+          done < build-set.tsv
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ inputs.channel }}-source
+          path: out/source/
+
+  build:
+    needs: [check, source]
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [stable, testing]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: debian:${{ matrix.component }}
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.channel }}-source
+          path: in/source
+      - name: Fordítás (${{ matrix.component }}/${{ matrix.arch }})
+        env:
+          DEB_BUILD_OPTIONS: ${{ vars.DEB_BUILD_OPTIONS }}
+        run: bash scripts/build-binary.sh "${{ matrix.component }}" in/source out
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ inputs.channel }}-debs-${{ matrix.component }}-${{ matrix.arch }}
+          path: out/
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dl
+          pattern: ${{ inputs.channel }}-*
+      - name: GitHub kiadás létrehozása
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.release_tag }}
+          UP: ${{ needs.check.outputs.upstream_version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          mkdir assets art
+          for d in dl/"$CHANNEL"-*; do mv "$d" "art/${d#dl/"$CHANNEL"-}"; done
+          # A "Latest" jelölés mindig a fő csatornáé.
+          LATEST=true; TITLE="XLibre $UP"
+          if [[ "$CHANNEL" == "stable" ]]; then LATEST=false; TITLE="XLibre $UP – stabil ág"; fi
+          tar -C art/source -cf assets/sources.tar .
+          cp art/source/VERSIONS assets/VERSIONS.tsv
+          for d in art/debs-*; do
+            tar -C "$d" -cf "assets/$(basename "$d").tar" .
+          done
+          {
+            echo "Automatikus build a hivatalos [X11Libre](https://github.com/X11Libre) forrásokból."
+            echo "Csomagolás: [${GITHUB_SHA:0:7}]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/packaging)"
+            echo
+            echo "| Csomag | Verzió |"
+            echo "|---|---|"
+            awk -F'\t' '{printf "| %s | %s |\n", $1, $2}' art/source/VERSIONS
+            if compgen -G 'art/*/WARNINGS.txt' >/dev/null; then
+              echo
+              echo "### Figyelmeztetések"
+              echo "A build elkészült, de a csomagolást érdemes átnézni (packaging/README.md):"
+              echo
+              sort -u art/*/WARNINGS.txt | head -n 100 | sed 's/^/- /'
+            fi
+          } > notes.md
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --latest="$LATEST" \
+            --title "$TITLE ($(wc -l < art/source/VERSIONS) csomag)" \
+            --notes-file notes.md

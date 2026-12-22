@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       upstream_version:
-        description: "Konkrét X szerver verzió (pl. 25.2.3); üresen a legfrissebb"
+        description: "Konkrét X szerver verzió a fő csatornához (pl. 25.2.3); üresen a legfrissebb"
         type: string
         default: ""
   push:
@@ -32,171 +32,41 @@ defaults:
     shell: bash
 
 jobs:
-  check:
+  main:
+    uses: ./.github/workflows/channel.yml
+    permissions:
+      contents: write
+    with:
+      channel: main
+      force: ${{ inputs.force || false }}
+      upstream_version: ${{ inputs.upstream_version || '' }}
+
+  stable:
+    uses: ./.github/workflows/channel.yml
+    permissions:
+      contents: write
+    with:
+      channel: stable
+      force: ${{ inputs.force || false }}
+
+  keepalive:
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      actions: write   # a napi futás életben tartásához
-    outputs:
-      upstream_version: ${{ steps.up.outputs.upstream_version }}
-      release_tag: ${{ steps.up.outputs.release_tag }}
-      build: ${{ steps.decide.outputs.build }}
+      actions: write
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
-      - name: Upstream verziók lekérdezése (minden csomag)
-        id: up
-        env:
-          UPSTREAM_VERSION: ${{ inputs.upstream_version }}
-        run: |
-          bash scripts/check-upstream.sh
-          { echo '```'; column -t build-set.tsv; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: build-set
-          path: build-set.tsv
-
-      - name: Kell-e új build?
-        id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.up.outputs.release_tag }}
-          FORCE: ${{ inputs.force }}
-        run: |
-          if [[ "$FORCE" == "true" ]] || ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            echo "### Új build: $TAG" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "build=false" >> "$GITHUB_OUTPUT"
-            echo "### $TAG már elkészült, csak a tároló frissül" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Ütemezett futás életben tartása
         # Nyilvános tárolóban a GitHub 60 nap inaktivitás után kikapcsolja az ütemezést;
         # az "enable" hívás ezt az időzítőt nullázza.
-        if: github.event_name == 'schedule'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/update.yml/enable"
 
-  source:
-    needs: check
-    if: needs.check.outputs.build == 'true'
-    runs-on: ubuntu-latest
-    container: debian:stable
-    steps:
-      - name: Eszközök
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends git ca-certificates curl gnupg xz-utils gzip dpkg-dev devscripts >/dev/null
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: build-set
-      - name: Forráscsomagok készítése
-        env:
-          MAINTAINER_NAME: ${{ vars.MAINTAINER_NAME }}
-          MAINTAINER_EMAIL: ${{ vars.MAINTAINER_EMAIL }}
-          PACKAGING_ID: ${{ github.sha }}
-          SERVER_TAG_KEY_FPR: ${{ vars.SERVER_TAG_KEY_FPR }}
-          SERVER_TAG_KEY_URL: ${{ vars.SERVER_TAG_KEY_URL }}
-        run: |
-          set -euo pipefail
-          BUILD_STAMP=$(date -u +%Y%m%d%H%M)
-          export BUILD_STAMP
-          while IFS=$'\t' read -r name ver; do
-            echo "::group::$name $ver"
-            bash scripts/prepare-source.sh "$name" "$ver" out/source
-            echo "::endgroup::"
-          done < build-set.tsv
-      - uses: actions/upload-artifact@v6
-        with:
-          name: source
-          path: out/source/
-
-  build:
-    needs: [check, source]
-    strategy:
-      fail-fast: false
-      matrix:
-        component: [stable, testing]
-        arch: [amd64, arm64]
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    container: debian:${{ matrix.component }}
-    timeout-minutes: 340
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: source
-          path: in/source
-      - name: Fordítás (${{ matrix.component }}/${{ matrix.arch }})
-        env:
-          DEB_BUILD_OPTIONS: ${{ vars.DEB_BUILD_OPTIONS }}
-        run: bash scripts/build-binary.sh "${{ matrix.component }}" in/source out
-      - uses: actions/upload-artifact@v6
-        with:
-          name: debs-${{ matrix.component }}-${{ matrix.arch }}
-          path: out/
-
-  release:
-    needs: [check, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          path: art
-      - name: GitHub kiadás létrehozása
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.check.outputs.release_tag }}
-          UP: ${{ needs.check.outputs.upstream_version }}
-        run: |
-          set -euo pipefail
-          mkdir assets
-          tar -C art/source -cf assets/sources.tar .
-          cp art/source/VERSIONS assets/VERSIONS.tsv
-          for d in art/debs-*; do
-            tar -C "$d" -cf "assets/$(basename "$d").tar" .
-          done
-          {
-            echo "Automatikus build a hivatalos [X11Libre](https://github.com/X11Libre) forrásokból."
-            echo "Csomagolás: [${GITHUB_SHA:0:7}]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/packaging)"
-            echo
-            echo "| Csomag | Verzió |"
-            echo "|---|---|"
-            awk -F'\t' '{printf "| %s | %s |\n", $1, $2}' art/source/VERSIONS
-            if compgen -G 'art/*/WARNINGS.txt' >/dev/null; then
-              echo
-              echo "### Figyelmeztetések"
-              echo "A build elkészült, de a csomagolást érdemes átnézni (packaging/README.md):"
-              echo
-              sort -u art/*/WARNINGS.txt | head -n 100 | sed 's/^/- /'
-            fi
-          } > notes.md
-          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --latest \
-            --title "XLibre $UP ($(wc -l < art/source/VERSIONS) csomag)" \
-            --notes-file notes.md
-
   publish:
-    needs: [check, release]
-    if: always() && needs.check.result == 'success' && needs.release.result != 'failure' && needs.release.result != 'cancelled'
+    needs: [main, stable]
+    # Ha az egyik csatorna elbukik, a másik frissülhet: a hibás a legutóbbi sikeres kiadásával kerül ki.
+    if: always() && (needs.main.result == 'success' || needs.stable.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -239,21 +109,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p in/source in/stable in/testing dl
-          TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isLatest \
-                  -q '[.[] | select(.tagName | startswith("build-") or startswith("xlibre-server-"))] | (map(select(.isLatest)) + .)[0].tagName // empty')
-          if [[ -z "$TAG" ]]; then echo "::warning::Még nincs saját build"; exit 0; fi
-          echo "Kiadás: $TAG"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dl
-          if [[ -f dl/sources.tar ]]; then
-            tar -C in/source -xf dl/sources.tar
-          else
-            mv dl/*.dsc dl/*.orig.tar.* dl/*.debian.tar.* in/source/
-          fi
-          for t in dl/debs-*.tar; do
-            comp=$(basename "$t" .tar | cut -d- -f2)
-            tar -C "in/$comp" -xf "$t"
-          done
+          fetch() { # <csatorna> <kiadás tag-je>
+            local ch=$1 tag=$2 comp t
+            mkdir -p "in/$ch/source" "in/$ch/stable" "in/$ch/testing" "dl/$ch"
+            if [[ -z "$tag" ]]; then echo "::warning::Még nincs saját build ($ch)"; return 0; fi
+            echo "Kiadás ($ch): $tag"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "dl/$ch"
+            tar -C "in/$ch/source" -xf "dl/$ch/sources.tar"
+            for t in "dl/$ch"/debs-*.tar; do
+              comp=$(basename "$t" .tar | cut -d- -f2)
+              tar -C "in/$ch/$comp" -xf "$t"
+            done
+          }
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,isLatest,publishedAt > releases.json
+          newest() { jq -r --arg p "$1-" '[.[] | select(.tagName | startswith($p))] | sort_by(.isLatest, .publishedAt) | last | .tagName // empty' releases.json; }
+          fetch main "$(newest build)"
+          fetch stable "$(newest stable)"
       - name: Tároló összeállítása
         env:
           SIGNING_FPR: ${{ steps.key.outputs.fpr }}
@@ -262,7 +133,11 @@ jobs:
           MIRROR_KEY_FPR: ${{ steps.mirrorkey.outputs.fpr }}
           INCLUDE_DBGSYM: ${{ vars.INCLUDE_DBGSYM || 'false' }}
           SITE_URL: ${{ steps.pages.outputs.base_url }}
-        run: bash scripts/publish-repo.sh in public
+        run: |
+          if compgen -G 'in/stable/stable/*.deb' >/dev/null; then
+            CHANNEL=stable MIRROR_EXTRAS=false bash scripts/publish-repo.sh in/stable public/stable-branch
+          fi
+          bash scripts/publish-repo.sh in/main public
       - uses: actions/upload-pages-artifact@v5
         with:
           path: public
@@ -275,7 +150,7 @@ jobs:
           artifact_name: github-pages-${{ github.run_attempt }}
 
   notify:
-    needs: [check, source, build, release, publish]
+    needs: [main, stable, publish]
     if: failure()
     runs-on: ubuntu-latest
     permissions:
@@ -284,9 +159,15 @@ jobs:
       - name: Hibajegy nyitása
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.check.outputs.release_tag }}
+          MAIN: ${{ needs.main.result }}
+          STABLE: ${{ needs.stable.result }}
+          PUBLISH: ${{ needs.publish.result }}
         run: |
-          TITLE="Sikertelen automatikus build: ${TAG:-ismeretlen}"
+          WHAT=""
+          [[ "$MAIN" == "failure" ]] && WHAT+=" fő csatorna"
+          [[ "$STABLE" == "failure" ]] && WHAT+=" stabil ág"
+          [[ "$PUBLISH" == "failure" ]] && WHAT+=" publikálás"
+          TITLE="Sikertelen automatikus build:${WHAT:- ismeretlen}"
           URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number -q '.[0].number')
           if [[ -n "$EXISTING" ]]; then

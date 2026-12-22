@@ -16,7 +16,7 @@
 <body>
 <p class="lang"><strong>Magyar</strong> | <a href="en.html" hreflang="en">English</a></p>
 <h1>XLibre APT tároló Debianra</h1>
-<p class="meta">xlibre-server: <strong>@SERVER_VER@</strong> · frissítve: @DATE@ · <a href="packages.txt">csomaglista</a></p>
+<p class="meta">legújabb: <strong>@SERVER_VER@</strong> · stabil ág: <strong>@STABLE_VER@</strong> · frissítve: @DATE@ · <a href="packages.txt">csomaglista</a></p>
 <p>Nem hivatalos, automatikusan frissülő tároló az <a href="https://github.com/X11Libre">XLibre</a>
 X szerverhez és drivereihez, a hivatalos forrásokból fordítva.
 Debian 13 Trixie (<code>stable</code>) és Forky (<code>testing</code>), amd64 és arm64.
@@ -43,6 +43,20 @@ Ellenőrzés a letöltés után (a kiírt ujjlenyomatnak egyeznie kell a fentive
 <p>Ha korábban a xlibre-debian tárolót használtad, előbb töröld a
 <code>/etc/apt/sources.list.d/xlibre-debian.sources</code> fájlt. Ha az <code>apt</code> hiányzó
 függőséget jelez, engedélyezd a Debian <a href="https://backports.debian.org/Instructions/">backports</a> tárolót.</p>
+<h2>Stabil ág</h2>
+<p>A fenti beállítás mindig a legmagasabb verziószámú XLibre-kiadást adja, ami előzetes kiadás is lehet.
+Ha inkább a stabil ágat követnéd, az <code>URIs:</code> sorba ezt írd: <code>@SITE_URL@stable-branch/</code>
+(<a href="stable-branch/packages.txt">csomaglista</a>). Meglévő telepítés átváltása:</p>
+<pre><code>sudo sed -i 's#^URIs:.*#URIs: @SITE_URL@stable-branch/#' /etc/apt/sources.list.d/xlibre-auto.sources
+printf 'Package: *\nPin: release o=XLibre-auto-stable\nPin-Priority: 1001\n' | sudo tee /etc/apt/preferences.d/xlibre-stable
+sudo apt-get update
+sudo apt-get dist-upgrade
+sudo rm /etc/apt/preferences.d/xlibre-stable</code></pre>
+<p>Vissza a legújabbra:</p>
+<pre><code>sudo sed -i 's#^URIs:.*#URIs: @SITE_URL@#' /etc/apt/sources.list.d/xlibre-auto.sources
+sudo apt-get update
+sudo apt-get dist-upgrade</code></pre>
+<h2>Eltávolítás</h2>
 <p>Visszatérés Xorg-ra:</p>
 <pre><code>sudo apt-get remove xlibre 'xserver-xlibre*'
 sudo apt-get install xorg

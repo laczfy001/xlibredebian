@@ -21,6 +21,14 @@ fordított szerver kell, a metacsomag a végén jön):
 Az `xorgproto` (`x11proto-dev`) azért `pinned`, mert a protokollfejlécek a Debian saját
 csomagjait is érintik. Csak akkor érdemes léptetni, ha egy új szerververzió megköveteli.
 
+## A stabil csatorna ága: `stable-branch`
+
+A fájl egyetlen sora adja meg, melyik XLibre-ágat kövesse a stabil csatorna (most `25.1`). Az ezen belüli
+új kiadásokat (25.1.13 stb.) magától átveszi. Új ágra **nem** vált magától: ha az XLibre már egy
+másikat ajánl, írd át a sort (pl. `25.2`), és pushold.
+
+A `debian/` mappák közösek, ezért minden módosításnak mindkét szerververzióval működnie kell.
+
 ## Eredet
 
 A csomagolások a [xlibre-debian](https://github.com/xlibre-debian) tárolóiból lettek átvéve

@@ -11,13 +11,16 @@
 #   MIRROR_KEY_FPR     – a tükrözött tároló kulcsának ujjlenyomata (üresen: blindtrust)
 #   INCLUDE_DBGSYM     – true: a -dbgsym csomagok is bekerülnek
 #   SITE_URL           – a publikált tároló URL-je (a nyitóoldalakhoz)
+#   CHANNEL            – main (alapértelmezés) vagy stable; a stable csatorna nyitóoldal nélkül készül,
+#                        és a <kimeneti_site_könyvtár>/stable-branch mappába való (előbb azt kell futtatni)
 set -euo pipefail
 
+CHANNEL=${CHANNEL:-main}
 IN=$(cd "$1" && pwd)
 SITE=$(mkdir -p "$2" && cd "$2" && pwd)
 WORK=$(mktemp -d)
 
-ORIGIN=${ORIGIN:-XLibre-auto}
+if [[ "$CHANNEL" == "stable" ]]; then ORIGIN=${ORIGIN:-XLibre-auto-stable}; else ORIGIN=${ORIGIN:-XLibre-auto}; fi
 LABEL=${LABEL:-XLibre automatikus Debian tároló}
 MIRROR_EXTRAS=${MIRROR_EXTRAS:-false}
 MIRROR_URL=${MIRROR_URL:-https://xlibre-debian.github.io/debian}
@@ -94,11 +97,19 @@ if [[ -n "${SIGNING_FPR:-}" ]]; then
 fi
 
 SERVER_VER=$("${R[@]}" -A source -C stable list main xlibre-server 2>/dev/null | awk '{print $3}' | head -n1 || true)
+if [[ "$CHANNEL" == "stable" ]]; then
+  echo "${SERVER_VER:-?}" > "$SITE/server-version.txt"
+  rm -rf "$WORK"
+  echo ">> Kész: $SITE"
+  exit 0
+fi
+STABLE_VER=$(cat "$SITE/stable-branch/server-version.txt" 2>/dev/null || echo "–")
 NOW=$(date -u '+%Y-%m-%d %H:%M UTC')
 # Nyitóoldalak: site/<név>.html.in -> <név>.html (index.html: magyar, en.html: angol)
 for tpl in "$(dirname "$0")"/../site/*.html.in; do
   sed -e "s#@SITE_URL@#${SITE_URL%/}/#g" \
       -e "s#@SERVER_VER@#${SERVER_VER:-?}#g" \
+      -e "s#@STABLE_VER@#${STABLE_VER}#g" \
       -e "s#@DATE@#${NOW}#g" \
       -e "s#@KEY_FPR@#${SIGNING_FPR:-–}#g" \
       "$tpl" > "$SITE/$(basename "$tpl" .in)"

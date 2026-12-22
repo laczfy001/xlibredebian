@@ -44,6 +44,35 @@ sudo rm -f /etc/apt/sources.list.d/xlibre-debian.sources
 If `apt` reports a missing dependency, also enable Debian
 [backports](https://backports.debian.org/Instructions/).
 
+### Two channels: newest and stable branch
+
+| Channel | `URIs:` | X server |
+|---|---|---|
+| newest (default) | `https://laczfy001.github.io/xlibredebian/` | always the highest version released; this can be one that XLibre still marks as *Pre-release* |
+| stable branch | `https://laczfy001.github.io/xlibredebian/stable-branch/` | the latest fix release of the 25.1 branch |
+
+For a new installation, just change the `URIs:` line in the commands above. `Components:` still means
+the Debian release, not the channel.
+
+Moving an existing installation to the stable branch (this is a downgrade, hence the temporary
+`preferences` file; `apt` asks before downgrading):
+
+```sh
+sudo sed -i 's#^URIs:.*#URIs: https://laczfy001.github.io/xlibredebian/stable-branch/#' /etc/apt/sources.list.d/xlibre-auto.sources
+printf 'Package: *\nPin: release o=XLibre-auto-stable\nPin-Priority: 1001\n' | sudo tee /etc/apt/preferences.d/xlibre-stable
+sudo apt-get update
+sudo apt-get dist-upgrade
+sudo rm /etc/apt/preferences.d/xlibre-stable
+```
+
+Back to the newest:
+
+```sh
+sudo sed -i 's#^URIs:.*#URIs: https://laczfy001.github.io/xlibredebian/#' /etc/apt/sources.list.d/xlibre-auto.sources
+sudo apt-get update
+sudo apt-get dist-upgrade
+```
+
 Switching back to Xorg:
 
 ```sh
@@ -80,6 +109,9 @@ daily at 03:17 UTC
 
   On arm64, the x86-only drivers are not built (`vmmouse`, `intel`, `vesa`, `vmware`);
   the `xlibre` metapackage does not require them there.
+- **Two channels:** the newest server and the branch given in [packaging/stable-branch](packaging/stable-branch)
+  each get their own build and GitHub release (`build-…` and `stable-…`). The drivers are built separately
+  for each. If one fails, the other is still updated.
 - **A new build starts** when any package has a new upstream release, *or* when anything
   changes in the `packaging/` directory. All packages are then rebuilt, so the drivers
   always match the current server.
@@ -122,7 +154,11 @@ In the meantime, the repository keeps serving the last successful build.
 
 ### Enabling server signature verification
 
-All releases so far were signed with this key: `AD5E30F506DB217B8C4D02C9FD134449A70E5E66`
+**Note:** not every release is signed. The tags of 25.1.11, 25.1.12 and 25.2.4 carry no signature, while
+25.1.10, 25.2.3 and 25.3.0 do. With verification enabled, builds of unsigned releases stop, so the stable
+channel would currently not be built.
+
+The signed releases use this key: `AD5E30F506DB217B8C4D02C9FD134449A70E5E66`
 (Enrico Weigelt, metux IT consult, `info@metux.net`). Check it yourself before enabling:
 
 ```sh
@@ -172,7 +208,9 @@ can specify a server version (`upstream_version`) and force a rebuild (`force`).
 
 | File | Purpose |
 |---|---|
-| `.github/workflows/update.yml` | the whole automation |
+| `.github/workflows/update.yml` | the whole automation: starts both channels and publishes |
+| `.github/workflows/channel.yml` | build of one channel |
+| `packaging/stable-branch` | branch followed by the stable channel (e.g. `25.1`) |
 | `packaging/packages.list` | list of packages, their upstream sources and build order |
 | `packaging/<package>/debian/` | Debian packaging of each package |
 | `scripts/check-upstream.sh` | latest upstream release of every package + build ID |

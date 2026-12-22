@@ -44,6 +44,35 @@ sudo rm -f /etc/apt/sources.list.d/xlibre-debian.sources
 Ha az `apt` hiányzó függőséget jelez, engedélyezd a Debian
 [backports](https://backports.debian.org/Instructions/) tárolót is.
 
+### Két csatorna: legújabb és stabil ág
+
+| Csatorna | `URIs:` | X szerver |
+|---|---|---|
+| legújabb (alapértelmezett) | `https://laczfy001.github.io/xlibredebian/` | mindig a legmagasabb verziószámú kiadás; ez olyan is lehet, amelyet az XLibre még előzetesnek (*Pre-release*) jelöl |
+| stabil ág | `https://laczfy001.github.io/xlibredebian/stable-branch/` | a 25.1-es ág legfrissebb javítása |
+
+Új telepítésnél elég a fenti parancsokban az `URIs:` sort átírni. A `Components:` továbbra is a
+Debian-kiadást jelenti, nem a csatornát.
+
+Átváltás meglévő telepítésről a stabil ágra (ez visszalépés régebbi verzióra, ezért kell az ideiglenes
+`preferences` fájl; az `apt` rákérdez, mielőtt visszalép):
+
+```sh
+sudo sed -i 's#^URIs:.*#URIs: https://laczfy001.github.io/xlibredebian/stable-branch/#' /etc/apt/sources.list.d/xlibre-auto.sources
+printf 'Package: *\nPin: release o=XLibre-auto-stable\nPin-Priority: 1001\n' | sudo tee /etc/apt/preferences.d/xlibre-stable
+sudo apt-get update
+sudo apt-get dist-upgrade
+sudo rm /etc/apt/preferences.d/xlibre-stable
+```
+
+Vissza a legújabbra:
+
+```sh
+sudo sed -i 's#^URIs:.*#URIs: https://laczfy001.github.io/xlibredebian/#' /etc/apt/sources.list.d/xlibre-auto.sources
+sudo apt-get update
+sudo apt-get dist-upgrade
+```
+
 Visszatérés Xorg-ra:
 
 ```sh
@@ -80,6 +109,9 @@ naponta 03:17 UTC
 
   arm64-en a csak x86-on értelmes driverek nem készülnek el (`vmmouse`, `intel`, `vesa`, `vmware`);
   az `xlibre` metacsomag ott nem is kéri őket.
+- **Két csatorna:** a legújabb szerver és a [packaging/stable-branch](packaging/stable-branch) fájlban
+  megadott ág külön buildet és külön GitHub-kiadást kap (`build-…`, illetve `stable-…`). A drivereket
+  mindkettőhöz külön fordítja. Ha az egyik elbukik, a másik attól még frissül.
 - **Új build indul**, ha bármelyik csomagnak új upstream kiadása jelenik meg, *vagy* ha a
   `packaging/` mappában bármi változik. Ilyenkor minden csomag újrafordul, így a driverek
   mindig az aktuális szerverhez készülnek.
@@ -122,7 +154,11 @@ Ilyenkor a tároló a legutóbbi sikeres buildet szolgálja ki tovább.
 
 ### A szerver aláírás-ellenőrzésének bekapcsolása
 
-Az eddigi kiadásokat ez a kulcs írta alá: `AD5E30F506DB217B8C4D02C9FD134449A70E5E66`
+**Figyelem:** nem minden kiadás aláírt. A 25.1.11, a 25.1.12 és a 25.2.4 tag-jén nincs aláírás, a
+25.1.10-én, a 25.2.3-én és a 25.3.0-én van. Bekapcsolt ellenőrzéssel az aláíratlan kiadások buildje leáll,
+így a stabil csatorna jelenleg nem készülne el.
+
+Az aláírt kiadásokat ez a kulcs írta alá: `AD5E30F506DB217B8C4D02C9FD134449A70E5E66`
 (Enrico Weigelt, metux IT consult, `info@metux.net`). Bekapcsolás előtt ellenőrizd te is:
 
 ```sh
@@ -172,7 +208,9 @@ konkrét szerververzió (`upstream_version`) és kényszerített újrafordítás
 
 | Fájl | Szerep |
 |---|---|
-| `.github/workflows/update.yml` | a teljes automatika |
+| `.github/workflows/update.yml` | a teljes automatika: a két csatorna indítása és a publikálás |
+| `.github/workflows/channel.yml` | egy csatorna buildje |
+| `packaging/stable-branch` | a stabil csatorna által követett ág (pl. `25.1`) |
 | `packaging/packages.list` | a csomagok listája, upstream forrása és fordítási sorrendje |
 | `packaging/<csomag>/debian/` | az egyes csomagok Debian-csomagolása |
 | `scripts/check-upstream.sh` | minden csomag legfrissebb upstream kiadása + build azonosító |

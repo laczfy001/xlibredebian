@@ -88,6 +88,8 @@ ifeq ($(with_udeb),yes)
 	rm -rf debian/tmp/udeb/usr/include
 	rm -rf debian/tmp/udeb/usr/share/aclocal
 	rm -rf debian/tmp/udeb/usr/share/xorg-server/abi
+	# A 25.1-es ágban ez a mappa még nincs meg, a -dev.install viszont várja:
+	mkdir -p debian/tmp/main/usr/share/xorg-server/abi
 	rm -rf debian/tmp/udeb/usr/share/man
 	rm -rf debian/tmp/udeb/usr/lib/*/pkgconfig
 endif
@@ -117,7 +119,7 @@ abibumpcheck: debian/serverminver
 	@echo Checking for the need of an ABI bump
 	# Build an updated version of the file:
 	head -1 $(SERVERMINVER) > $(SERVERMINVER).new
-	perl -ne 'print "$$1:$$2.$$3\n" if /^#define\s+(ABI_(?:VIDEODRV|XINPUT)_VERSION)\s+SET_ABI_VERSION\(\s*(\d+)\s*,\s*(\d+)\s*\)/' include/xf86Module.h|sort >> $(SERVERMINVER).new
+	perl -ne 'print "$$1:$$2.$$3\n" if /^#define\s+(ABI_(?:VIDEODRV|XINPUT)_VERSION)\s+SET_ABI_VERSION\(\s*(\d+)\s*,\s*(\d+)\s*\)/' $(firstword $(wildcard include/xf86Module.h hw/xfree86/common/xf86Module.h))|sort >> $(SERVERMINVER).new
 	# Compare both files:
 	@if ! cmp --quiet $(SERVERMINVER) $(SERVERMINVER).new; then \
 	echo "serverminver bump required, ABI changed!";\
