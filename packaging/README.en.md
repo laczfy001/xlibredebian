@@ -65,6 +65,7 @@ failed. Typical causes:
 |---|---|
 | `serverminver bump required, ABI changed!` | Upstream changed the driver ABI. Update `xlibre-server/debian/serverminver` based on the `diff` in the log (the first line is the minimum server version, e.g. `25.3.0`). The workflow rebuilds the drivers in the same run. |
 | `patch ... FAILED` or `does not apply` | A patch under `debian/patches/` no longer applies. If the fix has been merged upstream, delete the patch and remove its name from `debian/patches/series`; otherwise adapt it. |
+| `ERROR: Unknown options: "..."` | Upstream removed a build option: delete its line from `xlibre-server/debian/rules.flags`. |
 | `Unmet build dependencies` | A new build dependency is needed: add it to the `Build-Depends` field in `debian/control`. |
 | `dh_install: missing files` | A file was added or removed upstream: adjust the matching `debian/*.install` file or the `debian/not-installed` list. |
 
