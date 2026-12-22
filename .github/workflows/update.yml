@@ -181,6 +181,13 @@ jobs:
             echo "| Csomag | Verzió |"
             echo "|---|---|"
             awk -F'\t' '{printf "| %s | %s |\n", $1, $2}' art/source/VERSIONS
+            if compgen -G 'art/*/WARNINGS.txt' >/dev/null; then
+              echo
+              echo "### Figyelmeztetések"
+              echo "A build elkészült, de a csomagolást érdemes átnézni (packaging/README.md):"
+              echo
+              sort -u art/*/WARNINGS.txt | head -n 100 | sed 's/^/- /'
+            fi
           } > notes.md
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --latest \

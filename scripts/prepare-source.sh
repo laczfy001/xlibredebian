@@ -48,7 +48,7 @@ verify_tag() { # <git könyvtár> <tag>
   [[ "$(git -C "$1" cat-file -t "$2")" == "tag" ]] || { echo "A(z) $2 tag nincs aláírva" >&2; exit 1; }
   status=$(GNUPGHOME="$gh" git -C "$1" -c gpg.format=openpgp -c gpg.program=gpg verify-tag --raw "$2" 2>&1) || { echo "$status" >&2; echo "A(z) $2 tag aláírása érvénytelen" >&2; exit 1; }
   # VALIDSIG <aláíró kulcs ujjl.> ... <elsődleges kulcs ujjl.>: bármelyik egyezhet
-  grep -E "^\[GNUPG:\] VALIDSIG " <<<"$status" | grep -qw "$fpr" \
+  grep -qE "^\[GNUPG:\] VALIDSIG (.* )?${fpr}( |$)" <<<"$status" \
     || { echo "A(z) $2 tag-et nem a várt kulcs ($fpr) írta alá" >&2; exit 1; }
   echo ">> Tag-aláírás rendben: $2 ($fpr)"
 }
@@ -86,6 +86,36 @@ else
   tar -C "$WORK" -xf "$WORK/$ORIG"
   rm -rf "$SRC/debian"
   cp -a "$PKG_DIR/debian" "$SRC/debian"
+fi
+
+# Figyelmeztetés: látszik a futás oldalán, és bekerül a kiadás leírásába is.
+warn() { echo "::warning::$NAME: $1"; echo "$NAME: $1" >> "$OUT/WARNINGS.txt"; }
+
+# Az upstream által megszüntetett meson opciókat kihagyjuk, különben a meson hibával leállna.
+# Ha egy opció eltűnése miatt egy várt fájl nem készül el, azt a dh_install továbbra is hibának veszi.
+drop_removed_options() { # <forráskönyvtár>
+  local src=$1 f o known files=()
+  for f in "$src/meson.options" "$src/meson_options.txt"; do [[ -f "$f" ]] && break; done
+  [[ -f "$f" ]] || return 0
+  known=$(tr '\n' ' ' < "$f" | grep -oP "\\boption\s*\(\s*'\K[^']+" || true)
+  [[ -n "$known" ]] || return 0
+  for f in "$src/debian/rules" "$src/debian/rules.flags"; do [[ -f "$f" ]] && files+=("$f"); done
+  while read -r o; do
+    [[ -z "$o" ]] && continue
+    grep -qxF "$o" <<<"$known" && continue
+    # a meson beépített opciói nem szerepelnek a projekt listájában, ezek maradnak
+    [[ "$o" =~ ^((b|c|cpp)_.*|buildtype|debug|optimization|strip|werror|warning_level|wrap_mode|auto_features|default_library|prefix|bindir|sbindir|libdir|libexecdir|includedir|datadir|mandir|sysconfdir|localstatedir)$ ]] && continue
+    sed -i -E "s/(^|[[:space:]])-D[[:space:]]+${o}=[^[:space:]]*/\1/g" "${files[@]}"
+    warn "az upstream megszüntette a(z) '$o' fordítási opciót, kihagyva"
+  done < <(grep -v '^[[:space:]]*#' -h "${files[@]}" | grep -oP '(^|\s)-D\s+\K[A-Za-z0-9_-]+(?==)' | sort -u)
+}
+[[ "$MODE" == "native" ]] || drop_removed_options "$SRC"
+
+# Új, még egyik csomagba sem sorolt upstream fájl ne állítsa le a buildet, csak figyelmeztessen
+# (a figyelmeztetést a build-binary.sh gyűjti ki a naplóból).
+sed -i 's/--fail-missing/--list-missing/' "$SRC/debian/rules"
+if ! grep -q '^override_dh_missing' "$SRC/debian/rules" && grep -q 'debhelper-compat (= 13)' "$SRC/debian/control"; then
+  printf '\noverride_dh_missing:\n\tdh_missing --list-missing\n' >> "$SRC/debian/rules"
 fi
 
 echo ">> Új verzió: $NEWVER"

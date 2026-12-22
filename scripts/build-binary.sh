@@ -69,12 +69,17 @@ while IFS=$'\t' read -r name _; do
   fi
   if ! ( cd "$BUILD/src" \
          && apt-get build-dep -y ./ \
-         && dpkg-buildpackage -b -uc -us -j"$(nproc)" ); then
+         && dpkg-buildpackage -b -uc -us -j"$(nproc)" ) 2>&1 | tee "$BUILD/build.log"; then
     echo "::endgroup::"
     echo "::error::$name fordítása sikertelen ($COMPONENT/$HOST_ARCH)"
     exit 1
   fi
   echo "::endgroup::"
+  # Upstream fájlok, amelyek egyik csomagba sem kerültek be: nem hiba, de érdemes tudni róluk.
+  while read -r f; do
+    echo "::warning::$name: új fájl, egyik csomagban sincs benne: $f"
+    echo "$name: új fájl, egyik csomagban sincs benne: $f" >> "$OUT/WARNINGS.txt"
+  done < <(sed -nE 's/^dh_(missing|install): (warning: )?(.*) exists in debian\/.* but is not installed to anywhere.*/\3/p' "$BUILD/build.log" | sort -u)
 
   debs=("$BUILD"/*.deb)
   (( ${#debs[@]} )) || { echo "::error::$name: a fordítás nem adott .deb csomagot"; exit 1; }

@@ -65,9 +65,16 @@ mutatja, melyik csomag bukott el. A tipikus okok:
 |---|---|
 | `serverminver bump required, ABI changed!` | Az upstream megváltoztatta a driver ABI-t. A naplóban lévő `diff` alapján frissítsd a `xlibre-server/debian/serverminver` fájlt (az első sor a minimális szerververzió, pl. `25.3.0`). A drivereket a workflow ugyanabban a menetben újrafordítja. |
 | `patch ... FAILED` vagy `does not apply` | Egy `debian/patches/` alatti patch már nem illeszkedik. Ha a javítás bekerült az upstreambe, töröld a patchet és a nevét a `debian/patches/series` fájlból; különben igazítsd hozzá. |
-| `ERROR: Unknown options: "..."` | Az upstream megszüntetett egy fordítási opciót: töröld a sorát a `xlibre-server/debian/rules.flags` fájlból. |
 | `Unmet build dependencies` | Új build-függőség kell: vedd fel a `debian/control` `Build-Depends` mezőjébe. |
 | `dh_install: missing files` | Új vagy eltűnt fájl az upstreamben: igazítsd a megfelelő `debian/*.install` fájlt vagy a `debian/not-installed` listát. |
+
+Két gyakori változás **nem állítja le** a buildet, csak figyelmeztetést ad a futás oldalán és a
+kiadás leírásában:
+
+| Figyelmeztetés | Teendő, ha ráérsz |
+|---|---|
+| `az upstream megszüntette a(z) '...' fordítási opciót` | Töröld a sorát a `xlibre-server/debian/rules.flags` fájlból. |
+| `új fájl, egyik csomagban sincs benne` | Vedd fel a megfelelő `debian/*.install` fájlba, vagy a `debian/not-installed` listába. Addig a fájl kimarad a csomagokból. |
 
 A javítás után elég commitolni és pusholni: a `packaging/` mappa változása új buildet indít.
 
